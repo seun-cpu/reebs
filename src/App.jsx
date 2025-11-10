@@ -45,11 +45,13 @@ export default function App() {
   const [results, setResults] = useState([]);
   const [showSplash, setShowSplash] = useState(true);
   const [loading, setLoading] = useState(false);
-  // We don't need a 'live' fallback behavior — always show what Ticketmaster and Foursquare return
+  const [liveEventsAvailable, setLiveEventsAvailable] = useState(true);
   const [places, setPlaces] = useState([]);
   const [selectedPlace, setSelectedPlace] = useState(null);
   const [menuItems, setMenuItems] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
+
+  const handleSplashDone = React.useCallback(() => setShowSplash(false), []);
 
   const MOCK_RESTAURANTS = [
     { id: 'rest1', title: 'Local Pizza', category: 'Restaurant', price: 20, where: 'Local', source: 'Mock' },
@@ -58,50 +60,60 @@ export default function App() {
 
   function shuffle(arr) { return [...arr].sort(() => 0.5 - Math.random()); }
 
-  async function generatePlan() {
-    try {
-      setLoading(true);
-      const loc = encodeURIComponent(address || 'Boston');
+ async function generatePlan() {
+  try {
+    setLoading(true);
+    const loc = encodeURIComponent(address || 'Boston');
 
-      // Fetch events from Ticketmaster and restaurants from Foursquare
-      const [tmRes, fsqRes] = await Promise.allSettled([
-        fetch(`http://localhost:5174/api/ticketmaster/today?location=${loc}`).then(r => r.json()),
-        fetch(`http://localhost:5174/api/foursquare/search?near=${loc}&query=restaurant&limit=20`).then(r => r.json()),
-      ]);
+    const [tmRes] = await Promise.allSettled([
+      fetch(`http://localhost:5174/api/ticketmaster/today?location=${loc}`).then(r => r.json())
+    ]);
 
-  const tm = tmRes.status === 'fulfilled' ? (tmRes.value.events || []) : [];
-  const tmCount = tmRes.status === 'fulfilled' ? (tmRes.value.rawCount || tm.length) : 0;
-      const fsq = fsqRes.status === 'fulfilled' ? (fsqRes.value.places || []) : [];
+    const tm = tmRes.status === 'fulfilled' ? (tmRes.value.events || []) : [];
+    const events = tm.length > 0 ? tm.slice(0, 4) : shuffle(MOCK_EVENTS).slice(0, 4);
 
-      // Aggregate events and restaurants
-      const events = [...tm].filter(Boolean);
-      const restaurants = fsq.map(p => ({ id: p.id, title: p.title, category: p.category || 'Restaurant', price: p.price || 0, where: p.where, source: p.source || 'Foursquare', address: p.where }));
-
-      // Pick up to 4 Ticketmaster events (may be zero) and up to 2 Foursquare restaurants
-      const pickedEvents = events.length ? shuffle(events).slice(0, Math.min(4, events.length)) : [];
-      const pickedRestaurants = restaurants.length ? shuffle(restaurants).slice(0, 2) : [];
-
-      // Combine: 4 events first, then 2 restaurants
-      const combined = [...pickedEvents, ...pickedRestaurants];
-
-      // Optionally filter by budget for restaurants (simple filter)
-      const filteredCombined = combined.filter(item => {
-        if (item.category && item.category.toLowerCase().includes('restaurant')) {
-          return (item.price || 0) <= budget;
+    // For each event, get nearby restaurants from Foursquare
+    const enrichedEvents = [];
+    for (const ev of events) {
+      let nearbyRestaurants = [];
+      if (ev.lat && ev.lon) {
+        try {
+          const fsqUrl = `http://localhost:5174/api/foursquare/search?ll=${ev.lat},${ev.lon}&query=restaurant&limit=3`;
+          const r = await fetch(fsqUrl);
+          const data = await r.json();
+          nearbyRestaurants = (data.places || []).map(p => ({
+            id: p.id,
+            title: p.name,
+            category: p.categories?.[0]?.name || 'Restaurant',
+            where:
+              p.location?.formatted_address ||
+              [p.location?.address, p.location?.locality, p.location?.region]
+                .filter(Boolean)
+                .join(', '),
+            source: 'Foursquare',
+          }));
+        } catch (err) {
+          console.error('Foursquare failed for event:', ev.title, err);
         }
-        return true; // keep events regardless of price here
-      });
+      }
 
-      setResults(filteredCombined.slice(0, 6));
-    } catch (err) {
-      console.error(err);
-      // fallback: 4 mock events + 2 mock restaurants
-      const fallback = [...shuffle(MOCK_EVENTS).slice(0, 4), ...MOCK_RESTAURANTS.slice(0, 2)];
-      setResults(fallback);
-    } finally {
-      setLoading(false);
+      enrichedEvents.push({
+        ...ev,
+        restaurants: nearbyRestaurants.length > 0 ? nearbyRestaurants : MOCK_RESTAURANTS.slice(0, 2),
+      });
     }
+
+    setResults(enrichedEvents);
+  } catch (err) {
+    console.error(err);
+    setResults(shuffle(MOCK_EVENTS).slice(0, 4));
+  } finally {
+    setLoading(false);
   }
+}
+
+  
+
 
   // --- Foursquare search ---
   async function searchPlaces() {
@@ -121,17 +133,10 @@ export default function App() {
       const r = await fetch(`http://localhost:5174/api/foursquare/details/${id}`);
       const data = await r.json();
       setSelectedPlace(data.place || null);
-      // Prefer menus returned by Foursquare details if available, otherwise load stored menu
-      const place = data.place || null;
-      if (place && Array.isArray(place.menuItems) && place.menuItems.length > 0) {
-        // normalise items to {name, price}
-        const normalized = place.menuItems.map(it => ({ name: it.name || it.title || String(it), price: Number(it.price || it.amount || 0) }));
-        setMenuItems(normalized);
-      } else {
-        const m = await fetch(`http://localhost:5174/api/menus/${id}`);
-        const md = await m.json();
-        setMenuItems(md.menu || []);
-      }
+      // Load stored menu if any
+      const m = await fetch(`http://localhost:5174/api/menus/${id}`);
+      const md = await m.json();
+      setMenuItems(md.menu || []);
       setRecommendations([]);
     } catch (err) {
       console.error(err);
@@ -157,7 +162,7 @@ export default function App() {
     setRecommendations(data.recommendations || []);
   }
 
-  return (
+  return ( 
     <div className="min-h-screen bg-gradient-to-br from-emerald-900 via-emerald-700 to-lime-600 text-white">
       {/* Splash */}
       <AnimatePresence>{showSplash && <Splash onDone={() => setShowSplash(false)} />}</AnimatePresence>
@@ -297,49 +302,73 @@ export default function App() {
             )}
           </div>
         )}
-        {results.length === 0 ? (
-          <p className="text-emerald-100">No plan yet — set your inputs and click Generate.</p>
-        ) : (
-          <div className="grid md:grid-cols-2 gap-4">
-            {results.map((e) => (
-              <motion.div
-                key={`${e.source || "local"}-${e.id}`}
-                className="bg-white/10 p-4 rounded-2xl border border-white/10 hover:bg-white/15"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="font-bold text-lg line-clamp-2">{e.title}</h3>
-                  <span className="text-xs bg-emerald-800/50 border border-white/10 rounded-full px-2 py-0.5 shrink-0">
-                    {e.category || "Event"}
-                  </span>
-                </div>
 
-                <p className="text-emerald-200 mt-1">{e.where}</p>
-                {e.address && (
-                  <p className="text-emerald-200 text-sm opacity-90">{e.address}</p>
-                )}
+{results.length === 0 ? (
+  <p className="text-emerald-100">
+    No plan yet — set your inputs and click Generate.
+  </p>
+) : (
+  <div className="grid md:grid-cols-2 gap-4">
+    {results.map((e) => (
+      <motion.div
+        key={`${e.source || "local"}-${e.id}`}
+        className="bg-white/10 p-4 rounded-2xl border border-white/10 hover:bg-white/15"
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-bold text-lg line-clamp-2">{e.title}</h3>
+          <span className="text-xs bg-emerald-800/50 border border-white/10 rounded-full px-2 py-0.5 shrink-0">
+            {e.category || "Event"}
+          </span>
+        </div>
 
-                <div className="mt-2 text-sm flex items-center gap-2">
-                  <span className="opacity-80">{e.start || "—"} ·</span>
-                  <span>{e.price > 0 ? `$${e.price}` : "Free"}</span>
-                  <span className="text-[11px] opacity-80 ml-auto">{e.source || "Reebs"}</span>
-                  {e.url && (
-                    <a
-                      href={e.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline decoration-white/40 hover:decoration-white"
-                    >
-                      View
-                    </a>
-                  )}
-                </div>
-              </motion.div>
-            ))}
+        <p className="text-emerald-200 mt-1">{e.where}</p>
+        {e.address && (
+          <p className="text-emerald-200 text-sm opacity-90">{e.address}</p>
+        )}
+
+        <div className="mt-2 text-sm flex items-center gap-2">
+          <span className="opacity-80">{e.start || "—"} ·</span>
+          <span>{e.price > 0 ? `$${e.price}` : "Free"}</span>
+          {e.url && (
+            <a
+              href={e.url}
+              target="_blank"
+              rel="noreferrer"
+              className="underline decoration-white/40 hover:decoration-white ml-auto"
+            >
+              View
+            </a>
+          )}
+        </div>
+
+        {e.restaurants && e.restaurants.length > 0 && (
+          <div className="mt-3 border-t border-white/10 pt-3">
+            <h4 className="text-sm font-semibold mb-1 text-yellow-300">
+              Nearby food spots:
+            </h4>
+            <ul className="space-y-1 text-sm">
+              {e.restaurants.map((r) => (
+                <li key={r.id} className="text-emerald-100">
+                  🍴 <span className="font-medium">{r.title}</span>{" "}
+                  <span className="opacity-70">— {r.where}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
-      </main>
+      </motion.div>
+    ))}
+  </div>
+)}
+</main>
+      {/* Small privacy / accuracy disclaimer */}
+      <footer className="max-w-5xl mx-auto px-4 py-4 text-center text-sm text-emerald-100/80">
+        <div className="bg-white/6 rounded px-3 py-2 inline-block">
+          <strong className="font-semibold">Note:</strong> ChatGPT can make mistakes. OpenAI doesn't use SOSO workspace data to train its models.
+        </div>
+      </footer>
     </div>
   );
 }
