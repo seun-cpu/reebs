@@ -1,1 +1,12 @@
 @import "tailwindcss";
+.bg-abundance {
+  background: linear-gradient(135deg,
+    #fafaf9 0%,     /* near white / off-white */
+    #fefce8 25%,    /* pale cream */
+    #fef3c7 50%,    /* light gold */
+    #fcd34d 75%,    /* rich gold */
+    #fde68a 100%    /* soft champagne */
+  );
+  background-size: 200% 200%;
+  animation: abundance 20s ease-in-out infinite;
+}
