@@ -10,3 +10,23 @@
   background-size: 200% 200%;
   animation: abundance 20s ease-in-out infinite;
 }
+@font-face {
+  font-family: 'CRONDE';
+  src: url('./assets/fonts/CRONDERegular.woff2') format('woff2'),
+       url('./assets/fonts/CRONDERegular.woff') format('woff'),
+       url('./assets/fonts/CRONDE.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'CRONDE';
+  src: url('./assets/fonts/CRONDEItalic.woff2') format('woff2'),
+       url('./assets/fonts/CRONDEItalic.woff') format('woff'),
+       url('./assets/fonts/CRONDE-Italic.otf') format('opentype');
+  font-weight: normal;
+  font-style: italic;
+  font-display: swap;
+}
+
